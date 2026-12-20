@@ -73,6 +73,20 @@ jobs:
           echo "===== DISK ====="
           df -h "$GITHUB_WORKSPACE"
 
+      - name: Configure 10 GB Build Swap
+        run: |
+          SWAPFILE="/mnt/build_swapfile"
+          if ! sudo fallocate -l 10G "$SWAPFILE"; then
+          sudo dd if=/dev/zero of="$SWAPFILE" bs=1M count=10240 status=progress
+          fi
+          sudo chmod 600 "$SWAPFILE"
+          sudo mkswap "$SWAPFILE"
+          sudo swapon "$SWAPFILE"
+          echo "===== MEMORY AFTER SWAP ====="
+          free -h
+          echo "===== ACTIVE SWAP ====="
+          swapon --show
+
       - name: Setup AnyKernel3
         run: |
           cd gki-clo
