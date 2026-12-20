@@ -18,6 +18,7 @@ set -e
 #   autofdo=on|off        AutoFDO (default: off; requires a matching profile)
 #   droidspaces=on|off    Droidspaces support (default: off)
 #   nethunter=on|off      Kali NetHunter support (default: off)
+#   nethunter_module=on|off  Build separate NetHunter module ZIP
 #   baseband_guard=on|off Optional Baseband-guard integration (default: off)
 #   defconfig=NAME       Kernel defconfig (default: generic_le_defconfig)
 # ==========================================
@@ -43,6 +44,7 @@ for arg in "$@"; do
         data_exploit=*) DATA_EXPLOIT="${arg#*=}" ;;
         droidspaces=*) DROIDSPACES="${arg#*=}" ;;
         nethunter=*) NETHUNTER="${arg#*=}" ;;
+        nethunter_module=*) NETHUNTER_MODULE="${arg#*=}" ;;
         baseband_guard=*) BASEBAND_GUARD="${arg#*=}" ;;
         defconfig=*) DEFCONFIG="${arg#*=}" ;;
         debug=*) DEBUG_MODE="${arg#*=}" ;;
@@ -294,6 +296,8 @@ if [ -z "$DEBUG_MODE" ]; then
     [ "${_c:-1}" == "2" ] && DEBUG_MODE="on" || DEBUG_MODE="off"
 fi
 
+[ -z "$NETHUNTER_MODULE" ] && NETHUNTER_MODULE="$NETHUNTER"
+
 # Security-first defaults: optional exploit/performance patches stay disabled.
 [ -z "$HTSR" ] && HTSR="off"
 [ -z "$WIFI_EXPLOIT" ] && WIFI_EXPLOIT="off"
@@ -303,7 +307,7 @@ fi
 [ -z "$BASEBAND_GUARD" ] && BASEBAND_GUARD="off"
 
 # Reject invalid boolean inputs instead of silently falling back.
-for setting in HARDENED KPM BYPASSCHARGING DROIDSPACES NETHUNTER BASEBAND_GUARD HTSR WIFI_EXPLOIT KGSL_EXPLOIT DATA_EXPLOIT AUTOFDO DEBUG_MODE SPOOF_UNAME; do
+for setting in HARDENED KPM BYPASSCHARGING DROIDSPACES NETHUNTER NETHUNTER_MODULE BASEBAND_GUARD HTSR WIFI_EXPLOIT KGSL_EXPLOIT DATA_EXPLOIT AUTOFDO DEBUG_MODE SPOOF_UNAME; do
     value="${!setting}"
     if [ -n "$value" ] && [ "$value" != "on" ] && [ "$value" != "off" ]; then
         echo "[-] Invalid value for ${setting}: ${value} (expected on/off)"
@@ -1276,11 +1280,24 @@ MAKE_ARGS=(
 echo "[+] Building with ${CPUS} threads..."
 make "${MAKE_ARGS[@]}" || { echo "[-] Build failed!"; exit 1; }
 
-# Build and stage loadable modules for the separate NetHunter module ZIP.
+# Determine kernel release whenever NetHunter kernel support is enabled.
 MODULES_RELEASE_DIR=""
 KERNEL_RELEASE=""
 
 if [ "$NETHUNTER" == "on" ]; then
+    KERNEL_RELEASE=$(make O="$OUT_DIR" ARCH=arm64 CC=clang LLVM=1 LLVM_IAS=1 -s kernelrelease) || {
+        echo "[-] Could not determine kernel release."
+        exit 1
+    }
+
+    [ -n "$KERNEL_RELEASE" ] || {
+        echo "[-] Kernel release string is empty."
+        exit 1
+    }
+fi
+
+# Build and stage loadable modules only for the separate NetHunter module ZIP.
+if [ "$NETHUNTER" == "on" ] && [ "$NETHUNTER_MODULE" == "on" ]; then
     echo "=========================================="
     echo "[+] Building NetHunter kernel modules..."
     echo "=========================================="
@@ -1292,16 +1309,6 @@ if [ "$NETHUNTER" == "on" ]; then
 
     make "${MAKE_ARGS[@]}" modules || {
         echo "[-] NetHunter kernel module compilation failed."
-        exit 1
-    }
-
-    KERNEL_RELEASE=$(make O="$OUT_DIR" ARCH=arm64 CC=clang LLVM=1 LLVM_IAS=1 -s kernelrelease) || {
-        echo "[-] Could not determine kernel release."
-        exit 1
-    }
-
-    [ -n "$KERNEL_RELEASE" ] || {
-        echo "[-] Kernel release string is empty."
         exit 1
     }
 
@@ -1491,7 +1498,7 @@ cp "$KERNEL_DIR/$ZIP_NAME" "$KERNEL_DIR/Onyx-Elite-NetHunter-Release/" || exit 1
 
 # Package NetHunter kernel modules and RTL8188EUS firmware
 # into one regular BakaSU module ZIP.
-if [ "$NETHUNTER" == "on" ]; then
+if [ "$NETHUNTER" == "on" ] && [ "$NETHUNTER_MODULE" == "on" ]; then
     NH_MODULE_SOURCE="$KERNEL_DIR/packaging/nethunter-bakasu"
     RTL8188EU_SOURCE="$KERNEL_DIR/packaging/rtl8188eus-firmware"
     RTL8188EU_FW="$RTL8188EU_SOURCE/system/odm/firmware/o10u/rtlwifi/rtl8188eufw.bin"

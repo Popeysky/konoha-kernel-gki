@@ -110,6 +110,7 @@ jobs:
             bypasscharging=off \
             droidspaces=on \
             nethunter=on \
+            nethunter_module=off \
             htsr=off \
             wifi_exploit=off \
             kgsl_exploit=off \
@@ -150,12 +151,6 @@ jobs:
               -print
           )
 
-          mapfile -t NETHUNTER_MODULE_ZIPS < <(
-            find "$RELEASE_DIR" -maxdepth 1 -type f \
-              -name 'Onyx-Elite-NetHunter-BakaSU-Module-*.zip' \
-              -print
-          )
-
           mapfile -t ALL_ZIPS < <(
             find "$RELEASE_DIR" -maxdepth 1 -type f -name '*.zip' -print
           )
@@ -168,30 +163,16 @@ jobs:
             exit 1
           fi
 
-          if [ "${#NETHUNTER_MODULE_ZIPS[@]}" -ne 1 ]; then
-            echo "ERROR: Expected exactly one NetHunter BakaSU Module ZIP."
-            exit 1
-          fi
-
-          if [ "${#ALL_ZIPS[@]}" -ne 2 ]; then
-            echo "ERROR: Expected exactly two release ZIP artifacts."
+          if [ "${#ALL_ZIPS[@]}" -ne 1 ]; then
+            echo "ERROR: Expected exactly one release ZIP."
             exit 1
           fi
 
           echo "[+] Verifying kernel ZIP..."
           unzip -tq "${KERNEL_ZIPS[0]}" >/dev/null
 
-          echo "[+] Verifying NetHunter BakaSU Module ZIP..."
-          unzip -tq "${NETHUNTER_MODULE_ZIPS[0]}" >/dev/null
-
-          MODULE_RELEASE="$(unzip -p "${NETHUNTER_MODULE_ZIPS[0]}" kernel.release)"
-          if [ "$MODULE_RELEASE" != "$KERNEL_RELEASE" ]; then
-            echo "ERROR: Module ZIP kernel.release does not match the built kernel."
-            exit 1
-          fi
-
           echo "kernel_release=$KERNEL_RELEASE" >> "$GITHUB_OUTPUT"
-          echo "[+] Both ZIP artifacts and kernel release verified."
+          echo "[+] Kernel ZIP and kernel release verified."
 
       - name: Upload Build Artifacts
         uses: actions/upload-artifact@v7
