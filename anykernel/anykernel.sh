@@ -4,7 +4,7 @@
 ### AnyKernel setup
 # global properties
 properties() { '
-kernel.string=Kono Ha Kernel
+kernel.string=Onyx Elite NetHunter
 do.devicecheck=0
 do.modules=0
 do.systemless=0
@@ -34,7 +34,20 @@ no_magisk_check=1
 
 kernel_version=$(cat /proc/version | awk -F '-' '{print $1}' | awk '{print $3}')
 
-ui_print "Flashing Kono Ha Kernel..."
+ui_print " "
+ui_print "======================================"
+ui_print "       ONYX ELITE NETHUNTER"
+ui_print "          POCO F7 - ONYX"
+ui_print "======================================"
+ui_print " Profile : Performance 500 Hz"
+ui_print " Root    : BakaSU"
+ui_print " SUSFS   : Enabled"
+ui_print " NetHunter: Enabled"
+ui_print " DroidSpaces: Enabled"
+ui_print " Developer: Popeysky"
+ui_print "======================================"
+ui_print " Installing kernel..."
+ui_print " "
 
 # boot install
 if [ -L "/dev/block/bootdevice/by-name/init_boot_a" -o -L "/dev/block/by-name/init_boot_a" ]; then

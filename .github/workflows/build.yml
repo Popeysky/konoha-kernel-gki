@@ -169,7 +169,28 @@ jobs:
           fi
 
           echo "[+] Verifying kernel ZIP..."
-          unzip -tq "${KERNEL_ZIPS[0]}" >/dev/null
+          ZIP_FILE="${KERNEL_ZIPS[0]}"
+          unzip -tq "$ZIP_FILE" >/dev/null
+
+          ZIP_ENTRIES="$(unzip -Z1 "$ZIP_FILE")"
+
+          for entry in \
+            "META-INF/com/google/android/update-binary" \
+            "META-INF/com/google/android/updater-script" \
+            "anykernel.sh" \
+            "tools/ak3-core.sh"; do
+            if ! grep -Fxq "$entry" <<< "$ZIP_ENTRIES"; then
+              echo "ERROR: Missing required root entry: $entry"
+              exit 1
+            fi
+          done
+
+          if grep -q '^anykernel/' <<< "$ZIP_ENTRIES"; then
+            echo "ERROR: Invalid nested anykernel/ directory detected."
+            exit 1
+          fi
+
+          echo "[+] ZIP structure verified: AnyKernel3 files are at root."
 
           echo "kernel_release=$KERNEL_RELEASE" >> "$GITHUB_OUTPUT"
           echo "[+] Kernel ZIP and kernel release verified."

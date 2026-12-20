@@ -1423,7 +1423,7 @@ TEMP_DIR="$(mktemp -d "$KERNEL_DIR/.anykernel_temp.${TIME}.XXXXXX")" || {
 }
 
 [ ! -d "$KERNEL_DIR/anykernel" ] && { echo "[-] anykernel directory not found!"; exit 1; }
-cp -r "$KERNEL_DIR/anykernel" "$TEMP_DIR"
+cp -a "$KERNEL_DIR/anykernel/." "$TEMP_DIR/"
 
 # Copy kernel image
 for img in Image.gz-dtb Image.gz Image; do
