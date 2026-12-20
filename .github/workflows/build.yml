@@ -82,7 +82,7 @@ jobs:
 
       - name: Build ONYX ELITE NETHUNTER
         env:
-          BUILD_JOBS: 2
+          BUILD_JOBS: 1
         run: |
           cd gki-clo
           chmod +x build.sh
