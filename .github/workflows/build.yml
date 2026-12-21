@@ -5,141 +5,236 @@ on:
     branches: [main, onyx-skya-nethunter]
   workflow_dispatch:
   schedule:
-    - cron: '0 17 * * *'  # 00:00 WIB (UTC+7)
+    - cron: '0 17 * * *'
+
+permissions:
+  contents: read
 
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
-  CCACHE_DIR: /home/runner/.ccache
-  CCACHE_MAXSIZE: 8G
-  CCACHE_COMPILERCHECK: content
-  CCACHE_SLOPPINESS: time_macros,include_file_mtime,include_file_ctime
 
 jobs:
   build-kernel:
-    name: "Onyx Skya NetHunter - BakaSU SUSFS - Performance"
-    runs-on: ubuntu-24.04
-    strategy:
-      fail-fast: false
-      matrix:
-        hz:
-          - { id: 500, name: performance }
-        variant: [susfs]
-        root: [bakasu]
-        hardened: [on]
-        bypasscharging: [on]
-        droidspaces: [on]
-    steps:
-      - name: Create Swap
-        run: |
-          SWAPFILE="/mnt/build_swapfile"
-          while true; do
-            if sudo fallocate -l 10G $SWAPFILE || sudo dd if=/dev/zero of=$SWAPFILE bs=1M count=10240 status=progress; then
-              break
-            else
-              sleep 5
-            fi
-          done
-          sudo chmod 600 $SWAPFILE && sudo mkswap $SWAPFILE && sudo swapon $SWAPFILE
+    name: Onyx Skya NetHunter - BakaSU SUSFS - Performance
+    runs-on: ubuntu-26.04
+    timeout-minutes: 360
 
-      - uses: actions/checkout@v4
-        with: { path: gki-clo }
+    steps:
+      - name: Checkout Kernel Source
+        uses: actions/checkout@v7
+        with:
+          path: gki-clo
 
       - name: Setup Build Environment
+        shell: bash
         run: |
+          set -euo pipefail
           sudo apt-get update
-          sudo apt-get install -y bc bison build-essential ccache curl flex \
-            g++-multilib gcc-multilib git gnupg gperf imagemagick \
-            lib32ncurses-dev lib32readline-dev lib32z1-dev libncurses-dev \
-            libsdl1.2-dev libssl-dev libxml2 libxml2-utils lzop pngcrush \
-            rsync schedtool squashfs-tools xsltproc zip zlib1g-dev \
-            python3 clang lld llvm jq
+          sudo apt-get install -y \
+            bc bison build-essential ccache curl flex \
+            g++-multilib gcc-multilib git gnupg gperf \
+            imagemagick kmod lib32ncurses-dev lib32readline-dev \
+            lib32z1-dev libncurses-dev libsdl1.2-dev libssl-dev \
+            libxml2-16 libxml2-utils lzop pngcrush rsync schedtool \
+            squashfs-tools unzip xsltproc zip zlib1g-dev \
+            python3 jq
 
-      - name: Setup ccache
-        uses: actions/cache@v4
-        with:
-          path: ${{ env.CCACHE_DIR }}
-          key: ccache-${{ matrix.variant }}-${{ matrix.root }}-${{ matrix.hardened }}-${{ github.sha }}
-          restore-keys: |
-            ccache-${{ matrix.variant }}-${{ matrix.root }}-${{ matrix.hardened }}-
-            ccache-${{ matrix.variant }}-${{ matrix.root }}-
-            ccache-${{ matrix.variant }}-
-            ccache-
-
-      - name: Initialize ccache
+      - name: Install and Verify Clang LLVM 21.1.8
+        shell: bash
         run: |
-          ccache -z
-          ccache -M ${{ env.CCACHE_MAXSIZE }}
-          ccache -o compiler_check=${{ env.CCACHE_COMPILERCHECK }}
-          ccache -o sloppiness=${{ env.CCACHE_SLOPPINESS }}
+          set -euo pipefail
 
-      - name: Download Clang Toolchain
+          sudo apt-get install -y \
+            clang-21 lld-21 llvm-21 llvm-21-tools
+
+          CLANG_BIN="/usr/lib/llvm-21/bin/clang"
+          LLD_BIN="/usr/lib/llvm-21/bin/ld.lld"
+
+          test -x "$CLANG_BIN"
+          test -x "$LLD_BIN"
+
+          CLANG_VERSION="$("$CLANG_BIN" --version | head -n 1)"
+          LLD_VERSION="$("$LLD_BIN" --version | head -n 1)"
+
+          echo "$CLANG_VERSION"
+          echo "$LLD_VERSION"
+
+          grep -Fq "21.1.8" <<< "$CLANG_VERSION" || {
+            echo "ERROR: Clang 21.1.8 is required."
+            exit 1
+          }
+
+          grep -Fq "21.1.8" <<< "$LLD_VERSION" || {
+            echo "ERROR: LLD 21.1.8 is required."
+            exit 1
+          }
+
+          echo "CLANG_PATH=/usr/lib/llvm-21" >> "$GITHUB_ENV"
+          echo "/usr/lib/llvm-21/bin" >> "$GITHUB_PATH"
+
+      - name: Check Runner Resources
+        shell: bash
         run: |
-          mkdir -p toolchains
-          git clone --depth=1 https://github.com/ZyCromerZ/Clang.git -b main toolchains/clang
+          set -euo pipefail
+          echo "========== CPU =========="
+          nproc --all
+          echo "========== MEMORY =========="
+          free -h
+          echo "========== DISK =========="
+          df -h "$GITHUB_WORKSPACE"
+
+      - name: Configure and Verify 10 GB Swap
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          SWAPFILE="/mnt/build_swapfile"
+
+          if ! sudo fallocate -l 10G "$SWAPFILE"; then
+            sudo dd if=/dev/zero of="$SWAPFILE" \
+              bs=1M count=10240 status=progress
+          fi
+
+          sudo chmod 600 "$SWAPFILE"
+          sudo mkswap "$SWAPFILE"
+          sudo swapon "$SWAPFILE"
+
+          echo "========== MEMORY AFTER SWAP =========="
+          free -h
+
+          echo "========== ACTIVE SWAP =========="
+          swapon --show
+
+          swapon --show=NAME --noheadings |
+            grep -Fxq "$SWAPFILE" || {
+              echo "ERROR: Build swap is not active."
+              exit 1
+            }
 
       - name: Setup AnyKernel3
+        shell: bash
         run: |
+          set -euo pipefail
           cd gki-clo
-          [ ! -d "anykernel" ] && git clone https://github.com/osm0sis/AnyKernel3.git anykernel || true
 
-      - name: Build Kernel
+          if [ ! -d anykernel ]; then
+            git clone https://github.com/osm0sis/AnyKernel3.git anykernel
+          fi
+
+          test -f anykernel/anykernel.sh
+
+      - name: Build Onyx Skya NetHunter
+        shell: bash
+        env:
+          BUILD_JOBS: 1
         run: |
-          # Wrap compiler with ccache
-          export PATH="/usr/lib/ccache:$PATH"
+          set -euo pipefail
 
           cd gki-clo
           chmod +x build.sh
+
           ./build.sh \
-            hz=${{ matrix.hz.id }} \
-            variant=${{ matrix.variant }} \
-            root=${{ matrix.root }} \
-            hardened=${{ matrix.hardened }} \
-            bypasscharging=${{ matrix.bypasscharging }} \
-            droidspaces=${{ matrix.droidspaces }} \
+            hz=500 \
+            variant=susfs \
+            root=bakasu \
             kpm=off \
+            hardened=on \
+            bypasscharging=on \
+            droidspaces=on \
+            nethunter=on \
             htsr=off \
             wifi_exploit=off \
             kgsl_exploit=off \
             data_exploit=off \
             debug=off \
-            autofdo=off \
-            nethunter=on \
             baseband_guard=off \
+            autofdo=off \
+            lto=full \
             kernel_name=-Onyx-Skya-NetHunter \
-            spoof_uname=off \
-            lto=full
+            spoof_uname=off
 
-      - name: Show ccache stats
-        if: always()
-        run: ccache -s
+      - name: Verify Build Artifact
+        shell: bash
+        run: |
+          set -euo pipefail
 
-      - name: Upload Artifact
-        uses: actions/upload-artifact@v4
+          RELEASE_DIR="gki-clo/Onyx-Skya-NetHunter-Release"
+
+          if [ ! -d "$RELEASE_DIR" ]; then
+            echo "ERROR: Release directory was not created."
+            exit 1
+          fi
+
+          mapfile -t ZIP_FILES < <(
+            find "$RELEASE_DIR" -maxdepth 1 \
+              -type f -name '*.zip' -print
+          )
+
+          if [ "${#ZIP_FILES[@]}" -ne 1 ]; then
+            echo "ERROR: Expected exactly one kernel ZIP."
+            printf '%s\n' "${ZIP_FILES[@]}"
+            exit 1
+          fi
+
+          ZIP_FILE="${ZIP_FILES[0]}"
+
+          case "$(basename "$ZIP_FILE")" in
+            Onyx-Skya-NetHunter-*.zip) ;;
+            *)
+              echo "ERROR: Unexpected ZIP name."
+              exit 1
+              ;;
+          esac
+
+          echo "========== ZIP INTEGRITY =========="
+          unzip -tq "$ZIP_FILE"
+
+          ZIP_ENTRIES="$(unzip -Z1 "$ZIP_FILE")"
+
+          for entry in \
+            "META-INF/com/google/android/update-binary" \
+            "META-INF/com/google/android/updater-script" \
+            "anykernel.sh" \
+            "tools/ak3-core.sh"; do
+
+            if ! grep -Fxq "$entry" <<< "$ZIP_ENTRIES"; then
+              echo "ERROR: Missing ZIP entry: $entry"
+              exit 1
+            fi
+          done
+
+          if grep -q '^anykernel/' <<< "$ZIP_ENTRIES"; then
+            echo "ERROR: Invalid nested anykernel directory."
+            exit 1
+          fi
+
+          echo "[OK] Kernel ZIP structure verified."
+          echo "ZIP: $(basename "$ZIP_FILE")"
+
+      - name: Upload Build Artifact
+        uses: actions/upload-artifact@v7
         with:
-          name: "Onyx-Skya-NetHunter-BakaSU-SUSFS-Performance"
-          path: gki-clo/Onyx-Skya-NetHunter-Release
-          retention-days: 7
+          name: Onyx-Skya-NetHunter-BakaSU-SUSFS-Performance
+          path: gki-clo/Onyx-Skya-NetHunter-Release/*.zip
+          if-no-files-found: error
+          retention-days: 14
 
   release:
-    needs: [build-kernel]
+    needs: build-kernel
     if: needs.build-kernel.result == 'success'
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     permissions:
       contents: write
-    steps:
-      - name: Download all artifacts
-        uses: actions/download-artifact@v4
-        with:
-          path: artifacts
-          merge-multiple: true
 
-      - name: Prepare assets
-        run: |
-          mkdir -p release_assets
-          find artifacts -type f -name "*.zip" -exec mv {} release_assets/ \; || true
-          find artifacts -type f -name "*.img" -exec mv {} release_assets/ \; || true
+    steps:
+      - name: Download Build Artifact
+        uses: actions/download-artifact@v8
+        with:
+          name: Onyx-Skya-NetHunter-BakaSU-SUSFS-Performance
+          path: release_assets
 
       - name: Generate Release Body
+        shell: bash
         run: |
           set -euo pipefail
 
@@ -149,7 +244,7 @@ jobs:
           )
 
           if [ "${#ZIP_FILES[@]}" -ne 1 ]; then
-            echo "Expected exactly one Onyx Skya NetHunter ZIP."
+            echo "ERROR: Expected exactly one release ZIP."
             printf '%s\n' "${ZIP_FILES[@]}"
             exit 1
           fi
@@ -160,37 +255,48 @@ jobs:
           cat > release_body.md <<EOF
           # Onyx Skya NetHunter
 
-          **POCO F7 — BakaSU + SUSFS + NetHunter + DroidSpaces**
+          **Device:** POCO F7 (Onyx)
 
-          | Setting | Profile |
+          **Root:** BakaSU
+          **Security layer:** SUSFS
+          **Developer:** Popeysky
+
+          | Configuration | Value |
           |---|---|
-          | Timer | 500 Hz — Performance |
+          | Profile | Performance |
+          | Timer | 500 Hz |
           | LTO | Full |
           | Hardened | ON |
           | Bypass Charging | ON |
+          | DroidSpaces | ON |
+          | NetHunter | ON |
           | KPM | OFF |
           | Baseband Guard | OFF |
           | AutoFDO | OFF |
           | HTSR | OFF |
-          | Wi-Fi / KGSL / Data Exploits | OFF |
+          | Wi-Fi Exploit | OFF |
+          | KGSL Exploit | OFF |
+          | Data Exploit | OFF |
 
           ## Download
 
           [Download ${ZIP_NAME}](${BASE_URL}/${ZIP_NAME})
 
-          > **Caution:** Back up your original boot image before flashing.
-          > Keep a recovery method available in case the device fails to boot.
+          **Important:** Back up your original boot image before flashing.
+          Keep a recovery method available in case the device fails to boot.
 
           Commit: ${GITHUB_SHA}
           EOF
 
           cat release_body.md
 
-      - name: Create Release
-        uses: softprops/action-gh-release@v2
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v3
         with:
           tag_name: build-${{ github.run_number }}-${{ github.sha }}
-          name: ${{ github.event_name == 'schedule' && format('Daily Build {0}', github.sha) || format('Release {0}', github.sha) }}
+          target_commitish: ${{ github.sha }}
+          name: ${{ github.event_name == 'schedule' && format('Onyx Skya NetHunter Daily {0}', github.run_number) || format('Onyx Skya NetHunter Build {0}', github.run_number) }}
           body_path: release_body.md
           prerelease: ${{ github.event_name == 'schedule' }}
-          files: release_assets/*
+          files: release_assets/*.zip
+          fail_on_unmatched_files: true

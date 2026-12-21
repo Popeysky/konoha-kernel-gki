@@ -864,7 +864,11 @@ fi
 # ==========================================
 # Build
 # ==========================================
-CPUS=$(nproc --all)
+CPUS="${BUILD_JOBS:-$(nproc --all)}"
+if ! [[ "$CPUS" =~ ^[1-9][0-9]*$ ]]; then
+    echo "[-] BUILD_JOBS must be a positive integer (received: $CPUS)"
+    exit 2
+fi
 MAKE_ARGS=(
     "-j${CPUS}" "O=${OUT_DIR}" "CC=${CC_CMD}" "LD=ld.lld" "AR=llvm-ar" "NM=llvm-nm"
     "OBJCOPY=llvm-objcopy" "OBJDUMP=llvm-objdump" "STRIP=llvm-strip"
