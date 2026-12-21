@@ -101,7 +101,7 @@
 #include <linux/ksm.h>
 #include <linux/cpufreq_times.h>
 #include <linux/dma-buf.h>
-#if defined(CONFIG_KSU_SUSFS_SUS_MAP) || defined(CONFIG_KSU_SUSFS_OPEN_REDIRECT)
+#if defined(CONFIG_KSU_SUSFS_SUS_MAP)
 #include <linux/susfs_def.h>
 #endif
 
@@ -1856,9 +1856,6 @@ out:
 	return ERR_PTR(error);
 }
 
-#ifdef CONFIG_KSU_SUSFS_OPEN_REDIRECT
-extern int susfs_open_redirect_spoof_do_proc_readlink(struct inode *inode, char *tmp_buf, int buflen);
-#endif
 
 static int do_proc_readlink(const struct path *path, char __user *buffer, int buflen)
 {
@@ -1869,17 +1866,6 @@ static int do_proc_readlink(const struct path *path, char __user *buffer, int bu
 	if (!tmp)
 		return -ENOMEM;
 
-#ifdef CONFIG_KSU_SUSFS_OPEN_REDIRECT
-	if (SUSFS_IS_INODE_OPEN_REDIRECT(path->dentry->d_inode)) {
-		if (!susfs_open_redirect_spoof_do_proc_readlink(path->dentry->d_inode, tmp, buflen)) {
-			len = strlen(tmp);
-			if (copy_to_user(buffer, tmp, len))
-				len = -EFAULT;
-			kfree(tmp);
-			return len;
-		}
-	}
-#endif
 
 	// [SUSFS-Fixup] Universal Shield: Hide Xposed/LSPosed modules in fd
 	{

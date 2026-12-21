@@ -2,16 +2,9 @@
 set -e
 
 # ==========================================
-# Cleanup Trap
-# ==========================================
-cleanup() {
-    # Revert dynamic Baseband-guard modifications to keep git tree clean
-    git checkout security/Kconfig security/Makefile security/selinux/ include/linux/sched.h 2>/dev/null || true
-    rm -f security/baseband-guard
-}
-trap cleanup EXIT
+# Source-preserving exit behavior.
+# Do not revert tracked files or delete source files from an EXIT trap.
 
-# ==========================================
 # Ccache Detection
 # ==========================================
 if command -v ccache >/dev/null 2>&1; then
@@ -22,18 +15,20 @@ else
 fi
 
 # ==========================================
-# Konoha Kernel Build Script
+# Onyx Skya NetHunter Build Script
 # Usage: ./build.sh [key=value ...]
-#   hz=100|250|1000       Timer frequency (default: 250)
+#   hz=100|250|500|1000   Timer frequency (default: 250)
 #   hardened=on|off       CPU mitigations (default: off)
 #   variant=stock|root|susfs  Build variant (default: stock)
-#   root=ksu-next|sukisu|resukisu|mambosu  Root solution (default: ksu-next)
+#   root=bakasu|ksu-next|sukisu|resukisu|mambosu  Root solution
 #   kpm=on|off            KPM support (default: off, sukisu/resukisu only)
 #   kpm_superkey=STRING   KPM SuperKey (required if kpm=on)
 #   kpm_patch=on|off      Inject kpimg with kptools (default: on; resukisu defaults off)
 #   lto=thin|full|none    LTO type (default: thin)
 #   autofdo=on|off        AutoFDO (default: on)
-#   droidspaces=on|off    Droidspaces support (default: off)
+#   droidspaces=on|off    DroidSpaces support (default: off)
+#   nethunter=on|off      NetHunter support (default: off)
+#   baseband_guard=on|off Baseband Guard setup (default: off)
 # ==========================================
 
 VERSION="1.1"
@@ -56,6 +51,8 @@ for arg in "$@"; do
         kgsl_exploit=*) KGSL_EXPLOIT="${arg#*=}" ;;
         data_exploit=*) DATA_EXPLOIT="${arg#*=}" ;;
         droidspaces=*) DROIDSPACES="${arg#*=}" ;;
+        nethunter=*) NETHUNTER="${arg#*=}" ;;
+        baseband_guard=*) BASEBAND_GUARD="${arg#*=}" ;;
         debug=*) DEBUG_MODE="${arg#*=}" ;;
         kernel_name=*) KERNEL_NAME="${arg#*=}" ;;
         spoof_uname=*) SPOOF_UNAME="${arg#*=}" ;;
@@ -82,7 +79,7 @@ if [ "$#" -gt 0 ]; then
     [ -z "$HZ" ] && HZ=250
     [ -z "$HARDENED" ] && HARDENED="off"
     [ -z "$VARIANT" ] && VARIANT="stock"
-    [ -z "$ROOT" ] && [ "$VARIANT" != "stock" ] && ROOT="ksu-next"
+    [ -z "$ROOT" ] && [ "$VARIANT" != "stock" ] && ROOT="bakasu"
     [ -z "$KPM" ] && KPM="off"
     [ -z "$LTO_TYPE" ] && LTO_TYPE="thin"
     [ -z "$BYPASSCHARGING" ] && BYPASSCHARGING="off"
@@ -91,6 +88,19 @@ if [ "$#" -gt 0 ]; then
 else
     NON_INTERACTIVE=0
 fi
+
+NETHUNTER="${NETHUNTER:-off}"
+case "$NETHUNTER" in
+    on|off) ;;
+    *) echo "[-] Invalid nethunter value: $NETHUNTER (use on or off)"; exit 1 ;;
+esac
+
+BASEBAND_GUARD="${BASEBAND_GUARD:-off}"
+case "$BASEBAND_GUARD" in
+    on|off) ;;
+    *) echo "[-] Invalid baseband_guard value: $BASEBAND_GUARD (use on or off)"; exit 1 ;;
+esac
+
 # ==========================================
 # Paths
 # ==========================================
@@ -155,8 +165,9 @@ if [ "$VARIANT" != "stock" ] && [ -z "$ROOT" ]; then
     echo " 6) MamboSU"
     echo " 7) APatch (KernelPatch)"
     echo " 8) FolkPatch (KernelPatch)"
-    read -p "Enter choice [1-8] (default 1): " _c
-    case "${_c:-1}" in 2) ROOT="ksu" ;; 3) ROOT="sukisu" ;; 4) ROOT="yukisu" ;; 5) ROOT="resukisu" ;; 6) ROOT="mambosu" ;; 7) ROOT="apatch" ;; 8) ROOT="folkpatch" ;; *) ROOT="ksu-next" ;; esac
+    echo " 9) BakaSU (SUSFS Inline Hook)"
+    read -p "Enter choice [1-9] (default 9): " _c
+    case "${_c:-9}" in 2) ROOT="ksu" ;; 3) ROOT="sukisu" ;; 4) ROOT="yukisu" ;; 5) ROOT="resukisu" ;; 6) ROOT="mambosu" ;; 7) ROOT="apatch" ;; 8) ROOT="folkpatch" ;; 9) ROOT="bakasu" ;; *) ROOT="ksu-next" ;; esac
 fi
 
 # 5. KPM (only for sukisu/yukisu/resukisu/apatch/folkpatch)
@@ -254,6 +265,8 @@ fi
 # Resolve Root Solution
 # ==========================================
 case "$ROOT" in
+    bakasu)   ROOT_REPO="https://github.com/Baka-SU/BakaSU.git"; REPO_NAME="BakaSU"; BRANCH="main" ;;
+    ksu-next) ROOT_REPO="https://github.com/KernelSU-Next/KernelSU-Next.git"; REPO_NAME="KernelSU-Next"; BRANCH="dev" ;;
     ksu)      ROOT_REPO="https://github.com/tiann/KernelSU.git"; REPO_NAME="KernelSU"; BRANCH="main" ;;
     sukisu)   ROOT_REPO="https://github.com/sukisu-ultra/sukisu-ultra.git"; REPO_NAME="sukisu-ultra"; BRANCH="main" ;;
     yukisu)   ROOT_REPO="https://github.com/Anatdx/YukiSU.git"; REPO_NAME="YukiSU"; BRANCH="main" ;;
@@ -261,16 +274,63 @@ case "$ROOT" in
     mambosu)  ROOT_REPO="https://github.com/RapliVx/KernelSU.git"; REPO_NAME="MamboSU"; BRANCH="master" ;;
     apatch)   REPO_NAME="APatch" ;;
     folkpatch) REPO_NAME="FolkPatch" ;;
-    *)        ROOT_REPO="https://github.com/KernelSU-Next/KernelSU-Next.git"; REPO_NAME="KernelSU-Next"; BRANCH="dev"; ROOT="ksu-next" ;;
+    ""|none)
+        if [ "$VARIANT" == "stock" ]; then
+            ROOT="none"
+            REPO_NAME="none"
+        else
+            echo "[-] No root solution selected for non-stock build."
+            exit 1
+        fi
+        ;;
+    *)
+        echo "[-] Unknown root solution: $ROOT"
+        exit 1
+        ;;
 esac
 
+if [ "$ROOT" == "bakasu" ]; then
+    if [ "$VARIANT" != "susfs" ]; then
+        echo "[-] BakaSU requires variant=susfs."
+        exit 1
+    fi
+    if [ "$KPM" == "on" ]; then
+        echo "[-] KPM is disabled for the BakaSU profile."
+        exit 1
+    fi
+fi
 
+
+
+if [ "$NETHUNTER" == "on" ]; then
+    [ "$ROOT" == "bakasu" ] || {
+        echo "[-] NetHunter requires root=bakasu."
+        exit 1
+    }
+    [ "$VARIANT" == "susfs" ] || {
+        echo "[-] NetHunter requires variant=susfs."
+        exit 1
+    }
+    [ "$DROIDSPACES" == "on" ] || {
+        echo "[-] NetHunter profile requires droidspaces=on."
+        exit 1
+    }
+fi
 
 # ==========================================
 # Prepare Root Module
 # ==========================================
-rm -rf "$KERNEL_DIR/drivers/kernelsu"
-if [ "$VARIANT" == "stock" ]; then
+if [ -L "$KERNEL_DIR/drivers/kernelsu" ]; then
+    rm -f "$KERNEL_DIR/drivers/kernelsu"
+elif [ -e "$KERNEL_DIR/drivers/kernelsu" ]; then
+    echo "[-] drivers/kernelsu exists and is not a symlink; refusing deletion."
+    exit 1
+fi
+
+if [ "$ROOT" == "bakasu" ]; then
+    echo "[+] Preparing pinned BakaSU + SUSFS..."
+    bash "$KERNEL_DIR/scripts/prepare_bakasu.sh" "$KERNEL_DIR" "$VARIANT" || exit 1
+elif [ "$VARIANT" == "stock" ]; then
     mkdir -p "$KERNEL_DIR/drivers/kernelsu"
     touch "$KERNEL_DIR/drivers/kernelsu/Kconfig"
     touch "$KERNEL_DIR/drivers/kernelsu/Makefile"
@@ -374,7 +434,7 @@ else
 fi
 
 # Run SUSFS fixup if needed (after root module is symlinked/created)
-if [ "$VARIANT" == "susfs" ] && [ "$VARIANT" != "stock" ]; then
+if [ "$VARIANT" == "susfs" ] && [ "$VARIANT" != "stock" ] && [ "$ROOT" != "bakasu" ]; then
     echo "[+] Running SUSFS compatibility fixup ($ROOT)..."
     bash "$KERNEL_DIR/ksu_susfs_fixup.sh" "$KERNEL_DIR/drivers/kernelsu" "$ROOT"
 fi
@@ -394,6 +454,8 @@ echo " WiFi Exploit: ${WIFI_EXPLOIT^^}"
 echo " KGSL Exploit: ${KGSL_EXPLOIT^^}"
 echo " Data Exploit: ${DATA_EXPLOIT^^}"
 echo " Debug Mode:   ${DEBUG_MODE^^}"
+echo " NetHunter:    ${NETHUNTER^^}"
+echo " Baseband Guard: ${BASEBAND_GUARD^^}"
 [ "$VARIANT" != "stock" ] && echo " Variant:   ${VARIANT} ($REPO_NAME)" || echo " Variant:   stock"
 echo " LTO:       ${LTO_TYPE^^}"
 if [ "$VARIANT" != "stock" ]; then
@@ -467,13 +529,17 @@ fi
 # ==========================================
 # Baseband-guard Setup
 # ==========================================
-BBG_DIR="$KERNEL_DIR/Baseband-guard"
-if [ ! -d "$BBG_DIR" ]; then
-    echo "[+] Cloning Baseband-guard..."
-    git clone https://github.com/vc-teahouse/Baseband-guard.git "$BBG_DIR"
+if [ "$BASEBAND_GUARD" == "on" ]; then
+    BBG_DIR="$KERNEL_DIR/Baseband-guard"
+    if [ ! -d "$BBG_DIR" ]; then
+        echo "[+] Cloning Baseband-guard..."
+        git clone https://github.com/vc-teahouse/Baseband-guard.git "$BBG_DIR"
+    fi
+    echo "[+] Running Baseband-guard setup..."
+    (cd "$KERNEL_DIR" && sh "$BBG_DIR/setup.sh")
+else
+    echo "[+] Baseband Guard disabled; skipping setup."
 fi
-echo "[+] Running Baseband-guard setup..."
-(cd "$KERNEL_DIR" && sh "$BBG_DIR/setup.sh")
 
 # ==========================================
 # Toolchain Setup
@@ -605,6 +671,52 @@ case "$VARIANT" in
         ;;
 esac
 
+if [ "$ROOT" == "bakasu" ]; then
+    scripts/config --file "$OUT_DIR/.config" \
+        -e CONFIG_KSU \
+        -e CONFIG_KSU_SUSFS \
+        -d CONFIG_KSU_TRACEPOINT_HOOK \
+        -d CONFIG_KSU_MANUAL_HOOK \
+        -e CONFIG_KSU_SUSFS_SUS_PATH \
+        -e CONFIG_KSU_SUSFS_SUS_MOUNT \
+        -e CONFIG_KSU_SUSFS_SUS_KSTAT \
+        -e CONFIG_KSU_SUSFS_ENABLE_LOG \
+        -e CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS \
+        -e CONFIG_KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG \
+        -e CONFIG_KSU_SUSFS_SUS_MAP \
+        -e CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER
+fi
+
+# Apply SUSFS uname spoofing before olddefconfig and compilation.
+if [ "$ROOT" == "bakasu" ]; then
+    if [ "$SPOOF_UNAME" == "on" ]; then
+        scripts/config --file "$OUT_DIR/.config" -e CONFIG_KSU_SUSFS_SPOOF_UNAME
+    else
+        scripts/config --file "$OUT_DIR/.config" -d CONFIG_KSU_SUSFS_SPOOF_UNAME
+    fi
+fi
+
+# NetHunter wireless and Bluetooth configuration.
+if [ "$NETHUNTER" == "on" ]; then
+    scripts/config --file "$OUT_DIR/.config" \
+        -e CONFIG_WLAN \
+        -m CONFIG_CFG80211 \
+        -m CONFIG_MAC80211 \
+        -e CONFIG_WLAN_VENDOR_REALTEK \
+        -m CONFIG_RTL8XXXU \
+        -m CONFIG_BT \
+        -m CONFIG_BT_HCIBTUSB \
+        -m CONFIG_BT_HCIVHCI \
+        -e CONFIG_USB \
+        -e CONFIG_FW_LOADER \
+        -e CONFIG_LEDS_CLASS \
+        -e CONFIG_MODULES \
+        -e CONFIG_MODULE_UNLOAD \
+        -e CONFIG_MODVERSIONS \
+        -e CONFIG_MODULE_SIG \
+        -e CONFIG_MODULE_SIG_ALL
+fi
+
 # Root/KPM config
 if [ "$ROOT" == "apatch" ] || [ "$ROOT" == "folkpatch" ]; then
     scripts/config --file "$OUT_DIR/.config" -d CONFIG_KSU
@@ -614,6 +726,14 @@ elif [ "$KPM" == "on" ]; then
 else
     scripts/config --file "$OUT_DIR/.config" -d CONFIG_KPM
 fi
+
+# TCP BBRv3 configuration: enable BBR and select it as default.
+# The in-tree net/ipv4/tcp_bbr.c implements BBR version 3.
+scripts/config --file "$OUT_DIR/.config" \
+    -e CONFIG_TCP_CONG_BBR \
+    -d CONFIG_DEFAULT_CUBIC \
+    -e CONFIG_DEFAULT_BBR \
+    -e CONFIG_NET_SCH_FQ
 
 # HZ config
 case "$HZ" in
@@ -703,6 +823,44 @@ fi
 # Single olddefconfig to finalize all changes
 make O="$OUT_DIR" CC="${CC_CMD}" LLVM=1 LLVM_IAS=1 olddefconfig || exit 1
 
+if [ "$NETHUNTER" == "on" ]; then
+    verify_config() {
+        local symbol="$1"
+        local expected="$2"
+        local actual
+
+        if grep -qx "CONFIG_${symbol}=${expected}" "$OUT_DIR/.config"; then
+            echo "[OK] CONFIG_${symbol}=${expected}"
+            return 0
+        fi
+
+        actual="$(grep -E "^CONFIG_${symbol}=|^# CONFIG_${symbol} is not set" \
+            "$OUT_DIR/.config" || echo "unset")"
+        echo "[-] Config mismatch: CONFIG_${symbol}"
+        echo "    Expected: ${expected}"
+        echo "    Actual:   ${actual}"
+        return 1
+    }
+
+    echo "========== VERIFY NETHUNTER CONFIG =========="
+    verify_config WLAN y || exit 1
+    verify_config CFG80211 m || exit 1
+    verify_config MAC80211 m || exit 1
+    verify_config WLAN_VENDOR_REALTEK y || exit 1
+    verify_config RTL8XXXU m || exit 1
+    verify_config BT m || exit 1
+    verify_config BT_HCIBTUSB m || exit 1
+    verify_config BT_HCIVHCI m || exit 1
+    verify_config USB y || exit 1
+    verify_config FW_LOADER y || exit 1
+    verify_config LEDS_CLASS y || exit 1
+    verify_config MODULES y || exit 1
+    verify_config MODULE_UNLOAD y || exit 1
+    verify_config MODVERSIONS y || exit 1
+    verify_config MODULE_SIG y || exit 1
+    verify_config MODULE_SIG_ALL y || exit 1
+fi
+
 # ==========================================
 # Build
 # ==========================================
@@ -761,8 +919,6 @@ fi
 # ==========================================
 # Package
 # ==========================================
-find "$KERNEL_DIR" -maxdepth 1 -type f -name "Kono-Ha-*.zip" -exec rm -v {} \;
-rm -rf "$KERNEL_DIR/Kono-Ha-Release"
 
 TIME=$(date "+%Y%m%d-%H%M%S")
 TEMP_DIR="$KERNEL_DIR/anykernel_temp"
@@ -777,17 +933,7 @@ for img in Image.gz-dtb Image.gz Image; do
 done
 
 
-echo "Applying Custom Kernel Name and Spoof Uname..."
-if [ -n "$KERNEL_NAME" ]; then
-    sed -i "s/CONFIG_LOCALVERSION=".*"/CONFIG_LOCALVERSION="$KERNEL_NAME"/g" arch/arm64/configs/konoha_defconfig
-fi
-
-if [ "$SPOOF_UNAME" == "on" ]; then
-    # Ensure SUSFS spoof is enabled
-    sed -i "s/# CONFIG_KSU_SUSFS_SPOOF_UNAME is not set/CONFIG_KSU_SUSFS_SPOOF_UNAME=y/g" arch/arm64/configs/konoha_defconfig
-elif [ "$SPOOF_UNAME" == "off" ]; then
-    sed -i "s/CONFIG_KSU_SUSFS_SPOOF_UNAME=y/# CONFIG_KSU_SUSFS_SPOOF_UNAME is not set/g" arch/arm64/configs/konoha_defconfig
-fi
+# Kernel identity and SUSFS spoofing are configured before compilation.
 
 # Build filename
 ZIP_SUFFIX=""
@@ -803,6 +949,8 @@ fi
 [ "$HARDENED" == "on" ] && ZIP_SUFFIX="${ZIP_SUFFIX}-hardened"
 [ "$BYPASSCHARGING" == "on" ] && ZIP_SUFFIX="${ZIP_SUFFIX}-bypasscharging"
 [ "$DROIDSPACES" == "on" ] && ZIP_SUFFIX="${ZIP_SUFFIX}-droidspaces"
+[ "$NETHUNTER" == "on" ] && ZIP_SUFFIX="${ZIP_SUFFIX}-nethunter"
+[ "$BASEBAND_GUARD" == "on" ] && ZIP_SUFFIX="${ZIP_SUFFIX}-baseband-guard"
 [ "$HTSR" == "off" ] && ZIP_SUFFIX="${ZIP_SUFFIX}-nohtsr"
 [ "$WIFI_EXPLOIT" == "off" ] && ZIP_SUFFIX="${ZIP_SUFFIX}-nowifi"
 [ "$KGSL_EXPLOIT" == "off" ] && ZIP_SUFFIX="${ZIP_SUFFIX}-nokgsl"
@@ -811,13 +959,13 @@ fi
 HZ_LABEL=""
 case "$HZ" in 100) HZ_LABEL="-powersave" ;; 500) HZ_LABEL="-performance" ;; 1000) HZ_LABEL="-ultra-performance" ;; *) HZ_LABEL="-balance" ;; esac
 
-ZIP_NAME="Kono-Ha-${VERSION}${ZIP_SUFFIX}${HZ_LABEL}-$TIME.zip"
+ZIP_NAME="Onyx-Skya-NetHunter-${VERSION}${ZIP_SUFFIX}${HZ_LABEL}-$TIME.zip"
 cd "$TEMP_DIR" && zip -r9 "../$ZIP_NAME" * -x .git README.md *placeholder > /dev/null && cd ..
 rm -rf "$TEMP_DIR"
 
 # Copy to release dir for CI
-mkdir -p "$KERNEL_DIR/Kono-Ha-Release"
-cp "$KERNEL_DIR/$ZIP_NAME" "$KERNEL_DIR/Kono-Ha-Release/"
+mkdir -p "$KERNEL_DIR/Onyx-Skya-NetHunter-Release"
+cp "$KERNEL_DIR/$ZIP_NAME" "$KERNEL_DIR/Onyx-Skya-NetHunter-Release/"
 
 # GitHub Actions outputs
 if [ "$GITHUB_ACTIONS" == "true" ]; then

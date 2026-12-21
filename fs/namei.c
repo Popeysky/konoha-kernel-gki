@@ -41,7 +41,7 @@
 #include <linux/bitops.h>
 #include <linux/init_task.h>
 #include <linux/uaccess.h>
-#if defined(CONFIG_KSU_SUSFS_SUS_PATH) || defined(CONFIG_KSU_SUSFS_OPEN_REDIRECT)
+#if defined(CONFIG_KSU_SUSFS_SUS_PATH)
 #include <linux/susfs_def.h>
 #endif
 
@@ -5235,9 +5235,6 @@ out:
  * Does not call security hook.
  */
 
-#ifdef CONFIG_KSU_SUSFS_OPEN_REDIRECT
-extern int susfs_open_redirect_spoof_vfs_readlink(struct inode *inode, char __user *buffer, int buflen);
-#endif
 
 int vfs_readlink(struct dentry *dentry, char __user *buffer, int buflen)
 {
@@ -5248,18 +5245,6 @@ int vfs_readlink(struct dentry *dentry, char __user *buffer, int buflen)
 
 	if (unlikely(!(inode->i_opflags & IOP_DEFAULT_READLINK))) {
 		if (unlikely(inode->i_op->readlink))
-#ifdef CONFIG_KSU_SUSFS_OPEN_REDIRECT
-		{
-			if (SUSFS_IS_INODE_OPEN_REDIRECT(inode)) {
-				res = susfs_open_redirect_spoof_vfs_readlink(inode, buffer, buflen);
-				if (!res)
-					return res;
-			}
-			return inode->i_op->readlink(dentry, buffer, buflen);
-		}
-#else
-			return inode->i_op->readlink(dentry, buffer, buflen);
-#endif
 
 		if (!d_is_symlink(dentry))
 			return -EINVAL;
@@ -5275,15 +5260,6 @@ int vfs_readlink(struct dentry *dentry, char __user *buffer, int buflen)
 		if (IS_ERR(link))
 			return PTR_ERR(link);
 	}
-#ifdef CONFIG_KSU_SUSFS_OPEN_REDIRECT
-	if (SUSFS_IS_INODE_OPEN_REDIRECT(inode)) {
-		res = susfs_open_redirect_spoof_vfs_readlink(inode, buffer, buflen);
-		if (!res) {
-			do_delayed_call(&done);
-			return res;
-		}
-	}
-#endif
 	res = readlink_copy(buffer, buflen, link);
 	do_delayed_call(&done);
 	return res;
