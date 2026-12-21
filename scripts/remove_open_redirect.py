@@ -154,28 +154,40 @@ def remove_kconfig_menu(path: Path):
 
 def remove_kconfig_option(path: Path):
     lines = path.read_text().splitlines(keepends=True)
+
+    # Kconfig uses KSU_..., while .config uses CONFIG_KSU_...
+    symbol = MACRO.removeprefix("CONFIG_")
+    target = f"config {symbol}"
+
     starts = [
         i for i, line in enumerate(lines)
-        if line.strip() == f"config {MACRO}"
+        if line.strip() == target
     ]
 
     if not starts:
+        print(f"[OK] Kconfig option already absent: {symbol}")
         return
 
     if len(starts) != 1:
-        raise RuntimeError("Unexpected duplicate Open Redirect options")
+        raise RuntimeError(
+            f"Unexpected duplicate Kconfig options: {symbol}"
+        )
 
     start = starts[0]
+
+    # Remove this option and all its properties/help text,
+    # stopping immediately before the next Kconfig symbol.
     end = next(
         (
             i for i in range(start + 1, len(lines))
-            if re.match(r"^config\s+", lines[i])
+            if re.match(r"^\s*config\s+\S+", lines[i])
         ),
         len(lines)
     )
 
     del lines[start:end]
     save(path, "".join(lines))
+    print(f"[REMOVE] Kconfig option: {symbol}")
 
 def remove_define(lines, name):
     result = []
